@@ -78,8 +78,10 @@ function hostFolder(folder) {
     ...folder,
     list: () => request("list"),
     read: (name) => request("read", { name }),
-    write: (name, text, version) => request("write", { name, text, version }),
-    remove: (name, version) => request("remove", { name, version }),
+    write: (name, text, version) =>
+      request("write", { name, text, expectedVersion: version }),
+    remove: (name, version) =>
+      request("remove", { name, expectedVersion: version }),
   };
 }
 async function fileVersion(file) {
