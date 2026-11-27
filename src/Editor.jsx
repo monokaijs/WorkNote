@@ -1,143 +1,191 @@
 import React, { useLayoutEffect, useRef } from "react";
 import {
-  EditorView,
-  keymap,
-  drawSelection,
-  highlightActiveLine,
-} from "@codemirror/view";
-import { EditorState } from "@codemirror/state";
+  Editor as Milkdown,
+  rootCtx,
+  defaultValueCtx,
+  editorViewCtx,
+  editorViewOptionsCtx,
+  commandsCtx,
+  serializerCtx,
+  remarkStringifyOptionsCtx,
+} from "@milkdown/kit/core";
 import {
-  defaultKeymap,
-  history,
-  historyKeymap,
-  indentWithTab,
-} from "@codemirror/commands";
-import { markdown } from "@codemirror/lang-markdown";
-import { GFM } from "@lezer/markdown";
-import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
-import { tags as t } from "@lezer/highlight";
-import { marked } from "marked";
-import DOMPurify from "dompurify";
+  commonmark,
+  toggleStrongCommand,
+  toggleEmphasisCommand,
+  wrapInHeadingCommand,
+  wrapInBulletListCommand,
+  createCodeBlockCommand,
+} from "@milkdown/kit/preset/commonmark";
+import { gfm, insertTableCommand } from "@milkdown/kit/preset/gfm";
+import { history } from "@milkdown/kit/plugin/history";
+import { clipboard } from "@milkdown/kit/plugin/clipboard";
+import { Plugin, TextSelection } from "@milkdown/kit/prose/state";
+import { $prose } from "@milkdown/kit/utils";
+import "@milkdown/kit/prose/view/style/prosemirror.css";
+import "@milkdown/kit/prose/tables/style/tables.css";
 
-const highlights = HighlightStyle.define([
-  { tag: t.heading, color: "var(--ink)", fontWeight: "720" },
-  { tag: t.heading1, fontSize: "1.6em", letterSpacing: "-.035em" },
-  { tag: t.heading2, fontSize: "1.25em" },
-  { tag: t.strong, fontWeight: "bold" },
-  { tag: t.emphasis, fontStyle: "italic" },
-  {
-    tag: [t.processingInstruction, t.punctuation, t.meta],
-    color: "var(--muted)",
-  },
-  { tag: [t.link, t.url, t.monospace], color: "var(--accent)" },
-  { tag: t.strikethrough, textDecoration: "line-through" },
-]);
+const actions = {
+  Bold: toggleStrongCommand,
+  Italic: toggleEmphasisCommand,
+  "Bullet list": wrapInBulletListCommand,
+  "Code block": createCodeBlockCommand,
+  Table: insertTableCommand,
+};
 
-export function format(view, before, after = "", placeholder = "text") {
-  if (!view) return;
-  const { from, to } = view.state.selection.main;
-  const selected = view.state.sliceDoc(from, to) || placeholder;
-  view.dispatch({
-    changes: { from, to, insert: before + selected + after },
-    selection: {
-      anchor: from + before.length,
-      head: from + before.length + selected.length,
-    },
-    scrollIntoView: true,
-  });
-  view.focus();
+function toggleTask(view, commands) {
+  function item() {
+    const cursor = view.state.selection.$from;
+    for (let depth = cursor.depth; depth > 0; depth--) {
+      if (cursor.node(depth).type.name === "list_item")
+        return cursor.before(depth);
+    }
+  }
+  if (item() == null) commands.call(wrapInBulletListCommand.key);
+  const pos = item();
+  if (pos == null) return;
+  const node = view.state.doc.nodeAt(pos);
+  view.dispatch(
+    view.state.tr.setNodeMarkup(pos, null, {
+      ...node.attrs,
+      checked: node.attrs.checked == null ? false : null,
+    }),
+  );
 }
-export function Editor({ note, onEdit, editor }) {
+
+export function format(editor, action, url) {
+  editor?.action((ctx) => {
+    const commands = ctx.get(commandsCtx),
+      view = ctx.get(editorViewCtx);
+    if (action === "Heading") {
+      const block = view.state.selection.$from.parent;
+      commands.call(
+        wrapInHeadingCommand.key,
+        block.type.name === "heading" && block.attrs.level === 2 ? 0 : 2,
+      );
+    } else if (action === "Checklist") toggleTask(view, commands);
+    else if (action === "Link") {
+      const { from, to } = view.state.selection;
+      const link = view.state.schema.marks.link.create({ href: url });
+      const tr = view.state.tr;
+      if (from === to)
+        tr.insertText(url)
+          .addMark(from, from + url.length, link)
+          .removeStoredMark(link.type);
+      else tr.addMark(from, to, link);
+      view.dispatch(tr);
+    } else commands.call(actions[action].key);
+    view.focus();
+  });
+}
+
+function taskItem(node, view, getPos) {
+  if (node.attrs.checked == null) return null;
+  const dom = document.createElement("li");
+  dom.dataset.itemType = "task";
+  const checkbox = document.createElement("input");
+  checkbox.type = "checkbox";
+  checkbox.contentEditable = "false";
+  checkbox.setAttribute("aria-label", "Task complete");
+  checkbox.checked = node.attrs.checked;
+  checkbox.disabled = !view.editable;
+  const contentDOM = document.createElement("div");
+  dom.append(checkbox, contentDOM);
+  checkbox.addEventListener("change", () => {
+    const pos = getPos(),
+      item = view.state.doc.nodeAt(pos);
+    if (!view.editable || !item) return;
+    view.dispatch(
+      view.state.tr.setNodeMarkup(pos, null, {
+        ...item.attrs,
+        checked: checkbox.checked,
+      }),
+    );
+  });
+  return {
+    dom,
+    contentDOM,
+    stopEvent: (e) => e.target === checkbox,
+    ignoreMutation: (mutation) =>
+      mutation.type === "attributes" && mutation.target === checkbox,
+    update(next) {
+      if (next.type !== node.type || next.attrs.checked == null) return false;
+      checkbox.checked = next.attrs.checked;
+      return true;
+    },
+  };
+}
+
+export function Editor({ note, onEdit, editor, onError }) {
   const parent = useRef(null);
   useLayoutEffect(() => {
-    const view = new EditorView({
-      parent: parent.current,
-      state: EditorState.create({
-        doc: note.text,
-        extensions: [
-          markdown({ extensions: GFM }),
-          syntaxHighlighting(highlights),
-          history(),
-          drawSelection(),
-          highlightActiveLine(),
-          EditorView.lineWrapping,
-          EditorView.contentAttributes.of({
+    let closed = false;
+    const synchronize = $prose(
+      (ctx) =>
+        new Plugin({
+          view: () => ({
+            update(view, previous) {
+              if (
+                !closed &&
+                !note.readonly &&
+                !previous.doc.eq(view.state.doc)
+              ) {
+                onEdit(ctx.get(serializerCtx)(view.state.doc));
+              }
+            },
+          }),
+        }),
+    );
+    const instance = Milkdown.make()
+      .config((ctx) => {
+        ctx.set(rootCtx, parent.current);
+        ctx.set(defaultValueCtx, note.text);
+        ctx.update(remarkStringifyOptionsCtx, (prev) => ({
+          ...prev,
+          bullet: "-",
+          fences: true,
+        }));
+        ctx.update(editorViewOptionsCtx, (prev) => ({
+          ...prev,
+          attributes: {
+            class: "prose",
             "aria-label": "Markdown editor",
-            role: "textbox",
             "aria-multiline": "true",
+            "aria-readonly": String(!!note.readonly),
             spellcheck: "true",
-          }),
-          keymap.of([
-            {
-              key: "Mod-b",
-              run: (view) => {
-                format(view, "**", "**");
-                return true;
-              },
-            },
-            {
-              key: "Mod-i",
-              run: (view) => {
-                format(view, "*", "*");
-                return true;
-              },
-            },
-            ...defaultKeymap,
-            ...historyKeymap,
-            indentWithTab,
-          ]),
-          EditorView.updateListener.of((update) => {
-            if (update.docChanged) onEdit(update.state.doc.toString());
-          }),
-        ],
-      }),
-    });
-    editor.current = view;
+          },
+          editable: () => !note.readonly,
+          nodeViews: { ...prev.nodeViews, list_item: taskItem },
+        }));
+      })
+      .use(commonmark)
+      .use(gfm)
+      .use(history)
+      .use(clipboard)
+      .use(synchronize);
+    const ready = instance
+      .create()
+      .then(() => {
+        if (closed) return;
+        editor.current = instance;
+        if (note.focusOnCreate)
+          instance.action((ctx) => {
+            const view = ctx.get(editorViewCtx);
+            view.dispatch(
+              view.state.tr.setSelection(TextSelection.atEnd(view.state.doc)),
+            );
+            view.focus();
+            note.focusOnCreate = false;
+          });
+      })
+      .catch((e) => {
+        if (!closed) onError(e.message || String(e));
+      });
     return () => {
-      view.destroy();
+      closed = true;
       editor.current = null;
+      void ready.then(() => instance.destroy());
     };
   }, [note]);
-  return <div className="editor" ref={parent} />;
-}
-export function Preview({ text }) {
-  const html = React.useMemo(
-    () =>
-      DOMPurify.sanitize(marked.parse(text), {
-        USE_PROFILES: { html: true },
-        FORBID_TAGS: [
-          "style",
-          "form",
-          "button",
-          "textarea",
-          "select",
-          "audio",
-          "video",
-          "iframe",
-        ],
-        FORBID_ATTR: [
-          "style",
-          "class",
-          "id",
-          "name",
-          "srcset",
-          "autofocus",
-          "contenteditable",
-        ],
-      }),
-    [text],
-  );
-  return (
-    <article
-      className="prose"
-      onClick={(event) => {
-        const a = event.target.closest("a");
-        if (a && /^https?:$/.test(a.protocol)) {
-          event.preventDefault();
-          window.open(a.href, "_blank", "noopener,noreferrer");
-        }
-      }}
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
-  );
+  return <div ref={parent} className="writing-surface" />;
 }

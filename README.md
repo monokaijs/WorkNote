@@ -2,7 +2,7 @@
 
 [Open WorkNote](https://monokaijs.github.io/WorkNote/) · [Download a release](https://github.com/monokaijs/WorkNote/releases)
 
-WorkNote is a local-first Markdown notebook for WorkOS and the web. Write with syntax highlighting, formatting shortcuts and undo history. Switch to Read for formatted headings, links, quotes, code blocks, tables and task lists. Pin frequently used notes or search by filename.
+WorkNote is a local-first Markdown notebook for WorkOS and the web. Write directly on the formatted page. Markdown shortcuts turn into headings, emphasis, lists and code blocks as you type. Edit tables and check off tasks in place. Pin frequently used notes or search by filename.
 
 ## Where notes live
 

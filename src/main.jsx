@@ -6,13 +6,10 @@ import {
   Pin,
   FolderOpen,
   Folder,
-  FileText,
   SquarePen,
   Search,
   PanelLeft,
   ArrowLeft,
-  PenLine,
-  BookOpen,
   Bold,
   Italic,
   Heading2,
@@ -23,18 +20,16 @@ import {
   Download,
   Trash2,
   Plus,
-  Check,
-  ChevronDown,
+  Table2,
   X,
   Upload,
   Copy,
   HardDrive,
   Menu,
 } from "lucide-react";
-import { Editor, Preview, format } from "./Editor.jsx";
+import { Editor, format } from "./Editor.jsx";
 import {
   native,
-  call,
   restore,
   choose,
   device,
@@ -99,9 +94,7 @@ function App() {
   const [folder, setFolder] = useState(null),
     [rows, setRows] = useState([]),
     [note, setNote] = useState(null);
-  const [mode, setMode] = useState("read"),
-    [status, setStatus] = useState(""),
-    [error, setError] = useState("");
+  const [error, setError] = useState("");
   const [query, search] = useState(""),
     [filter, setFilter] = useState("all"),
     [pins, setPins] = useState([]);
@@ -111,7 +104,6 @@ function App() {
     [name, setName] = useState(""),
     [menu, setMenu] = useState(false),
     [busy, setBusy] = useState(false);
-  const [, repaint] = useState(0);
   const active = useRef(null),
     notebook = useRef(null),
     timer = useRef(),
@@ -127,11 +119,9 @@ function App() {
     [...items].sort(
       (a, b) => b.modified - a.modified || a.name.localeCompare(b.name),
     );
-  function show(doc, view = "read", navigate = true) {
+  function show(doc, navigate = true) {
     active.current = doc;
     setNote(doc);
-    setMode(view);
-    setStatus("");
     setMenu(false);
     if (navigate) setMobilePage("page");
   }
@@ -157,13 +147,11 @@ function App() {
           touch(n);
         }
         if (active.current === n) {
-          setStatus("Saved");
           setError("");
         }
         return true;
       } catch (e) {
         setError(shortError(e));
-        setStatus("Unsaved changes");
         return false;
       }
     });
@@ -175,8 +163,6 @@ function App() {
     if (!n || n.readonly) return;
     n.text = text;
     n.dirty = true;
-    setStatus("Saving…");
-    repaint((v) => v + 1);
     clearTimeout(timer.current);
     timer.current = setTimeout(flush, 350);
   }
@@ -207,7 +193,6 @@ function App() {
         storage: f,
         readonly: f.writable === false,
       },
-      "read",
       navigate,
     );
     if (f === notebook.current) setting("last." + pinKey(f), name);
@@ -218,7 +203,7 @@ function App() {
     setRows([]);
     setQueryAndFilter();
     setPins(readSetting(pinKey(f), []));
-    show(null, "read", false);
+    show(null, false);
     const items = ordered(await f.list());
     setRows(items);
     const last = preferred || readSetting("last." + pinKey(f), "");
@@ -257,7 +242,7 @@ function App() {
       if (n?.storage && !n.dirty) {
         const data = await n.storage.read(n.name);
         if (active.current === n && data.version !== n.version && !n.dirty)
-          show({ ...n, ...data }, mode, false);
+          show({ ...n, ...data }, false);
       }
     });
   }
@@ -272,16 +257,22 @@ function App() {
     setDialog(action);
     setMenu(false);
   }
-  async function create(input, content, writing = true) {
+  async function create(input, content) {
     const f = notebook.current;
     if (!f) throw new Error("Choose a notebook first.");
     const name = filename(input);
     const text = content ?? "# " + titleOf(name) + "\n\n";
     const version = await f.write(name, text, "new");
-    const n = { name, text, version, storage: f };
+    const n = {
+      name,
+      text,
+      version,
+      storage: f,
+      focusOnCreate: content == null,
+    };
     touch(n);
     setQueryAndFilter();
-    show(n, writing ? "write" : "read");
+    show(n);
     setting("last." + pinKey(f), name);
   }
   function changeFolder() {
@@ -383,7 +374,6 @@ function App() {
       titleOf(r.name).toLowerCase().includes(query.toLowerCase()),
   );
   const inFolder = note && note.storage === folder;
-  const selectedDate = rows.find((r) => r.name === note?.name)?.modified;
   const canChoose = native || !!window.showDirectoryPicker;
   const title = filter === "all" ? "All notes" : "Pinned";
   const setFilterView = (value) => {
@@ -417,14 +407,13 @@ function App() {
             className={"navitem " + (filter === "all" ? "active" : "")}
             onClick={() => setFilterView("all")}
           >
-            <Library /> All notes <small>{rows.length}</small>
+            <Library /> All notes
           </button>
           <button
             className={"navitem " + (filter === "pinned" ? "active" : "")}
             onClick={() => setFilterView("pinned")}
           >
-            <Pin /> Pinned{" "}
-            <small>{rows.filter((r) => pins.includes(r.name)).length}</small>
+            <Pin /> Pinned
           </button>
         </div>
         <div className="navgroup">
@@ -454,10 +443,6 @@ function App() {
             </button>
           )}
         </div>
-        <div className="railfoot">
-          <HardDrive size={16} />
-          <span>{folder?.path || "Notebook storage"}</span>
-        </div>
       </aside>
       <section className="notelist" aria-label="Note list">
         <header className="listhead">
@@ -468,6 +453,12 @@ function App() {
             onClick={() => setSidebar(true)}
           />
           <h1>{title}</h1>
+          <IconButton
+            icon={Upload}
+            label="Import Markdown"
+            disabled={busy || !folder}
+            onClick={() => importer.current?.click()}
+          />
           <IconButton
             icon={SquarePen}
             label="New note"
@@ -506,9 +497,7 @@ function App() {
                 <strong>
                   {pins.includes(r.name) && <Pin size={12} />} {titleOf(r.name)}
                 </strong>
-                <span>
-                  <FileText size={12} /> {date(r.modified)} <i>·</i> Markdown
-                </span>
+                <span>{date(r.modified)}</span>
               </button>
             ))
           ) : (
@@ -521,19 +510,6 @@ function App() {
             </p>
           )}
         </div>
-        <footer className="listfoot">
-          <span>
-            {visible.length} {visible.length === 1 ? "note" : "notes"}
-          </span>
-          <button
-            disabled={busy || !folder}
-            onClick={() => importer.current?.click()}
-            title="Import Markdown"
-            aria-label="Import Markdown"
-          >
-            <Upload size={15} />
-          </button>
-        </footer>
         <input
           hidden
           type="file"
@@ -546,7 +522,7 @@ function App() {
               void run(async () => {
                 if (file.size > 8388608)
                   throw new Error("This file exceeds 8 MiB.");
-                await create(file.name, await file.text(), false);
+                await create(file.name, await file.text());
               });
           }}
         />
@@ -559,31 +535,39 @@ function App() {
             data-phone=""
             onClick={() => setMobilePage("list")}
           />
-          <span className="crumb">
-            <Folder size={15} />
-            {note && !inFolder ? "WorkOS Files" : folder?.name || "Notebook"}
-          </span>
+          {note && !note.readonly && (
+            <div
+              className="formatbar"
+              role="toolbar"
+              aria-label="Text formatting"
+            >
+              {[
+                [Heading2, "Heading"],
+                [Bold, "Bold"],
+                [Italic, "Italic"],
+                [List, "Bullet list"],
+                [ListChecks, "Checklist"],
+                [LinkIcon, "Link"],
+                [Code2, "Code block"],
+                [Table2, "Table"],
+              ].map(([icon, label]) => (
+                <IconButton
+                  key={label}
+                  icon={icon}
+                  label={label}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() =>
+                    label === "Link"
+                      ? (setName(""), setDialog("link"))
+                      : format(editor.current, label)
+                  }
+                />
+              ))}
+            </div>
+          )}
           <div className="tools">
             {note && (
               <>
-                <div className="modes" aria-label="Editor mode">
-                  {!note.readonly && (
-                    <button
-                      aria-pressed={mode === "write"}
-                      onClick={() => setMode("write")}
-                    >
-                      <PenLine />
-                      Write
-                    </button>
-                  )}
-                  <button
-                    aria-pressed={mode === "read"}
-                    onClick={() => setMode("read")}
-                  >
-                    <BookOpen />
-                    Read
-                  </button>
-                </div>
                 {inFolder && (
                   <IconButton
                     icon={Pin}
@@ -679,58 +663,16 @@ function App() {
                 </button>
               </div>
             )}
-            {mode === "write" && (
-              <div className="formatbar">
-                {[
-                  [Heading2, "Heading", "## ", "", "Heading"],
-                  [Bold, "Bold", "**", "**"],
-                  [Italic, "Italic", "*", "*"],
-                  [List, "Bullet list", "- ", "", "Item"],
-                  [ListChecks, "Checklist", "- [ ] ", "", "Task"],
-                  [LinkIcon, "Link", "[", "](https://)"],
-                  [Code2, "Code block", "```\n", "\n```", "code"],
-                ].map(([icon, label, b, a, p]) => (
-                  <IconButton
-                    key={label}
-                    icon={icon}
-                    label={label}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => format(editor.current, b, a, p)}
-                  />
-                ))}
-              </div>
-            )}
             <div className="paper" inert={busy ? true : undefined}>
               <div className="page">
-                <div className="docmeta">
-                  <FileText size={14} />
-                  <span>{note.name}</span>
-                  {selectedDate && inFolder && (
-                    <>
-                      <b>·</b>
-                      {date(selectedDate)}
-                    </>
-                  )}
-                </div>
-                {mode === "write" ? (
-                  <Editor note={note} onEdit={edit} editor={editor} />
-                ) : note.text ? (
-                  <Preview text={note.text} />
-                ) : (
-                  <p className="emptytext">This note is empty.</p>
-                )}
+                <Editor
+                  note={note}
+                  onEdit={edit}
+                  editor={editor}
+                  onError={setError}
+                />
               </div>
             </div>
-            <footer className="status">
-              <span>
-                {status === "Unsaved changes" ? null : <Check size={13} />}{" "}
-                {status || (note.readonly ? "Read only" : "Saved")}
-              </span>
-              <span>
-                {note.text.trim() ? note.text.trim().split(/\s+/).length : 0}{" "}
-                words
-              </span>
-            </footer>
           </>
         ) : (
           <div className="blank">
@@ -758,7 +700,14 @@ function App() {
             e.preventDefault();
             if (
               await run(async () => {
-                if (dialog === "delete") {
+                if (dialog === "link") {
+                  const href = name.trim();
+                  if (!/^(https?:\/\/|mailto:|#|\.\.?\/)/i.test(href))
+                    throw new Error(
+                      "Enter a web address, email link, or relative path.",
+                    );
+                  format(editor.current, "Link", href);
+                } else if (dialog === "delete") {
                   await folder.remove(note.name, note.version);
                   await load(folder);
                 } else
@@ -769,11 +718,13 @@ function App() {
           }}
         >
           <h2>
-            {dialog === "delete"
-              ? "Delete note?"
-              : dialog === "copy"
-                ? "Save a copy"
-                : "New note"}
+            {dialog === "link"
+              ? "Insert link"
+              : dialog === "delete"
+                ? "Delete note?"
+                : dialog === "copy"
+                  ? "Save a copy"
+                  : "New note"}
           </h2>
           {dialog === "delete" ? (
             <p>
@@ -782,14 +733,14 @@ function App() {
             </p>
           ) : (
             <label>
-              Note name
+              {dialog === "link" ? "Link address" : "Note name"}
               <input
                 autoFocus
                 required
-                maxLength={160}
+                maxLength={dialog === "link" ? 2048 : 160}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Untitled note"
+                placeholder={dialog === "link" ? "https://" : "Untitled note"}
               />
             </label>
           )}
@@ -808,11 +759,13 @@ function App() {
               className={dialog === "delete" ? "danger" : "primary"}
               disabled={busy}
             >
-              {dialog === "delete"
-                ? "Delete"
-                : dialog === "copy"
-                  ? "Save copy"
-                  : "Create note"}
+              {dialog === "link"
+                ? "Insert link"
+                : dialog === "delete"
+                  ? "Delete"
+                  : dialog === "copy"
+                    ? "Save copy"
+                    : "Create note"}
             </button>
           </div>
         </form>

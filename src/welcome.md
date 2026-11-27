@@ -10,6 +10,4 @@ A notebook for the ideas you want to come back to. Write in Markdown, keep a run
 
 ## Writing in Markdown
 
-Use **bold** for emphasis, _italics_ for a softer touch, and `inline code` for the details. Switch between Write and Read to see your words on the page.
-
-> The beginning of a good note can be just one line.
+Use **bold** for emphasis, _italics_ for a softer touch, and `inline code` for the details.
