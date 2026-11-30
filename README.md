@@ -17,3 +17,7 @@ Install the web app using your browser’s install or Add to Home Screen command
 Use Node.js 22.12 or later. Run `npm ci` and `npm run dev`. For the production PWA, run `npm run build` and `npm run preview`. Run `npx playwright install chromium` and `npm test` for the browser checks.
 
 Run `npm run release:zip` with Python 3 installed. Attach `WorkNote-v1.zip` to a stable GitHub release tagged `vMAJOR.MINOR.PATCH`. WorkOS checks the archive size and SHA-256 digest before installing it. The Pages workflow deploys that same archive. Bundled dependency licenses are included in `THIRD_PARTY_NOTICES.md` in every build.
+
+## WorkOS integration
+
+Use the public `workos-sdk` package for WorkOS capabilities and lifecycle hooks. Run `npm run check:sdk-boundary` to verify app source. The build includes source maps for [remote debugging on iPhone](https://github.com/monokaijs/work-os/blob/main/docs/DEBUGGING_APPS.md).

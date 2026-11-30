@@ -8,14 +8,17 @@
     "build": "vite build --base=./ && node scripts/offline.mjs",
     "preview": "vite preview",
     "release:zip": "npm run build && python3 scripts/package.py",
-    "test": "playwright test"
+    "test": "playwright test",
+    "check:sdk-boundary": "node scripts/check-sdk-boundary.mjs src",
+    "prebuild": "npm run check:sdk-boundary"
   },
   "dependencies": {
     "@milkdown/kit": "7.23.0",
     "idb-keyval": "6.3.0",
     "lucide-react": "1.82.0",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "workos-sdk": "1.0.0"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1",
