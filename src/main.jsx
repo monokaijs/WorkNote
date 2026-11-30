@@ -1,3 +1,4 @@
+import { readWorkspaceLaunch, registerWorkspaceLifecycle } from "workos-sdk/lifecycle";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -35,7 +36,8 @@ import {
   device,
   titleOf,
   filename,
-  activation,
+  app,
+  activatedFile,
   legacy,
 } from "./storage.js";
 import "./style.css";
@@ -66,7 +68,7 @@ function date(value) {
 }
 const shortError = (e) => e?.message || String(e);
 const cancelled = (e) =>
-  e?.name === "AbortError" || shortError(e).includes("E_CANCELLED");
+  e?.code === "E_CANCELLED" || e?.name === "AbortError" || shortError(e).includes("E_CANCELLED");
 function readSetting(key, fallback) {
   try {
     return JSON.parse(localStorage.getItem("worknote." + key)) ?? fallback;
@@ -220,13 +222,12 @@ function App() {
     const f = await restore();
     await load(f);
     if (native) {
-      const id = new URL(location.href).searchParams.get("document");
+      const id = readWorkspaceLaunch().document;
       if (id) await openLegacy(id);
-      else await receive();
     }
   }
-  async function receive() {
-    const ext = await activation();
+  async function receive(file) {
+    const ext = activatedFile(file);
     if (ext) await open(ext, ext.name);
   }
   async function openLegacy(id) {
@@ -306,12 +307,19 @@ function App() {
   };
   useEffect(() => {
     const cmd = () => commands.current;
-    void cmd().run(cmd().start);
-    window.workspaceBeforeClose = () => cmd().flush();
-    window.workspaceResume = () => cmd().refresh();
-    window.workspaceOpenDocument = (id) =>
-      cmd().run(() => cmd().openLegacy(id));
-    const activate = () => cmd().run(cmd().receive);
+    const started = cmd().run(cmd().start);
+    const unregister = registerWorkspaceLifecycle({
+      flush: () => cmd().flush(),
+      resume: () => cmd().refresh(),
+      openDocument: (id) => cmd().run(() => cmd().openLegacy(id)),
+    });
+    let listening = true;
+    let pending = started;
+    const activation = native ? app.onActivation(({ files }) => {
+      const file = files?.[0];
+      if (file) pending = pending.then(() => listening && cmd().run(() => cmd().receive(file)));
+    }) : undefined;
+    void activation?.ready.catch((error) => { if (listening) setError(shortError(error)); });
     const key = (e) => {
       if (!(e.ctrlKey || e.metaKey)) return;
       if (e.key.toLowerCase() === "s") {
@@ -338,12 +346,13 @@ function App() {
         e.returnValue = "";
       }
     };
-    document.addEventListener("workos-activate", activate);
     document.addEventListener("keydown", key);
     document.addEventListener("visibilitychange", hidden);
     window.addEventListener("beforeunload", leaving);
     return () => {
-      document.removeEventListener("workos-activate", activate);
+      listening = false;
+      activation?.remove();
+      unregister();
       document.removeEventListener("keydown", key);
       document.removeEventListener("visibilitychange", hidden);
       window.removeEventListener("beforeunload", leaving);

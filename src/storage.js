@@ -1,10 +1,11 @@
+import { createAppContext } from "workos-sdk";
+import { isNativeNotebookHost, notebooks } from "workos-sdk/notebooks";
+import { createWorkspaceStore } from "workos-sdk/workspace";
 import { get, set, update } from "idb-keyval";
 import welcome from "./welcome.md?raw";
 
-const bridge = window.webkit?.messageHandlers?.workosApp;
-export const native = location.protocol === "workspace:" && !!bridge;
-export const call = (method, args = {}) =>
-  bridge.postMessage({ version: 1, method, ...args });
+export const native = isNativeNotebookHost();
+export const app = createAppContext("worknote");
 export const isMarkdown = (name) =>
   /\.(md|markdown)$/i.test(name) && !name.startsWith(".");
 export const titleOf = (name) => name.replace(/\.(md|markdown)$/i, "");
@@ -71,19 +72,6 @@ const local = {
     });
   },
 };
-function hostFolder(folder) {
-  const request = (method, args) =>
-    call("notes." + method, { folder: folder.id, ...args });
-  return {
-    ...folder,
-    list: () => request("list"),
-    read: (name) => request("read", { name }),
-    write: (name, text, version) =>
-      request("write", { name, text, expectedVersion: version }),
-    remove: (name, version) =>
-      request("remove", { name, expectedVersion: version }),
-  };
-}
 async function fileVersion(file) {
   const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
   return Array.from(new Uint8Array(hash), (b) =>
@@ -156,12 +144,12 @@ function disk(dir, id) {
   };
 }
 export async function restore() {
-  if (native) return hostFolder(await call("notes.restore"));
+  if (native) return notebooks.restore();
   const stored = await get("worknote.folder");
   return stored ? disk(stored.handle, stored.id) : local;
 }
 export async function choose() {
-  if (native) return hostFolder(await call("notes.choose"));
+  if (native) return notebooks.choose();
   const handle = await window.showDirectoryPicker({
     mode: "readwrite",
     id: "worknote",
@@ -178,45 +166,25 @@ export async function device() {
   await set("worknote.folder", null);
   return local;
 }
-export async function activation() {
-  const event = await call("app.activation");
-  const file = event.files?.[0];
-  if (!file) return;
+export function activatedFile(file) {
   return {
     name: file.name,
     writable: file.writable,
     async read() {
-      const { base64, version } = await call("files.read", { id: file.id });
+      const { file: snapshot, version } = await app.files.read(file);
       return {
-        text: new TextDecoder("utf-8", { fatal: true }).decode(
-          Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)),
-        ),
+        text: new TextDecoder("utf-8", { fatal: true }).decode(await snapshot.arrayBuffer()),
         version,
       };
     },
-    async write(_, text, version) {
-      const bytes = new TextEncoder().encode(text);
-      let binary = "";
-      for (let i = 0; i < bytes.length; i += 8192)
-        binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-      return call("files.write", {
-        id: file.id,
-        expectedVersion: version,
-        base64: btoa(binary),
-      });
+    write(_, text, version) {
+      return app.files.write(file, new TextEncoder().encode(text), version);
     },
   };
 }
 export async function legacy(id) {
-  const response = await window.webkit.messageHandlers.workspace.postMessage({
-    protocolVersion: 1,
-    requestId: crypto.randomUUID(),
-    method: "documents.read",
-    params: { id },
-  });
-  if (!response.ok || response.result.kind !== "note")
-    throw new Error("This note could not be opened.");
-  const { title, data } = response.result;
+  const { kind, title, data } = await createWorkspaceStore().read(id);
+  if (kind !== "note") throw new Error("This note could not be opened.");
   function markdown(node) {
     if (!node) return "";
     const inner = (node.content ?? []).map(markdown);
